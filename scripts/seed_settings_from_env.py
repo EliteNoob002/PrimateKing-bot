@@ -4,7 +4,9 @@
 Порядок:
   1. alembic upgrade head — миграции бота (таблица alembic_version_bot, не alembic_version панели)
   2. ensure_bot_schema — create_all для отсутствующих таблиц
-  3. seed bot_guild_settings / bot_settings из переменных .env
+  3. seed bot_guild_settings / bot_guild_setting_values / bot_settings из переменных .env
+
+Схема guild-настроек: PrimateKing-web migration 005 (EAV в bot_guild_setting_values).
 """
 
 import json
@@ -22,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from models.bot_setting import BotSetting  # noqa: E402
 from models.guild_setting import GuildSetting  # noqa: E402
+from models.guild_setting_value import GuildSettingValue  # noqa: E402
 from utils.bootstrap_settings import load_bootstrap_settings  # noqa: E402
 from utils.database import ensure_bot_schema, get_session  # noqa: E402
 
@@ -74,15 +77,23 @@ def upgrade_database() -> None:
     logger.info("Схема бота актуальна")
 
 
+def _upsert_guild_setting_value(session, guild_id: int, key: str, value) -> None:
+    row = session.query(GuildSettingValue).filter_by(guild_id=guild_id, setting_key=key).first()
+    if row:
+        row.value_json = value
+    else:
+        session.add(GuildSettingValue(guild_id=guild_id, setting_key=key, value_json=value))
+
+
 def seed_guild_settings(prefix: str, guild_id: int) -> None:
     with get_session() as session:
         existing = session.query(GuildSetting).filter_by(guild_id=guild_id).first()
-        if existing:
-            existing.prefix = prefix
-            logger.info("bot_guild_settings: обновлён prefix=%s для guild_id=%s", prefix, guild_id)
-        else:
-            session.add(GuildSetting(guild_id=guild_id, prefix=prefix))
-            logger.info("bot_guild_settings: создан prefix=%s для guild_id=%s", prefix, guild_id)
+        if not existing:
+            session.add(GuildSetting(guild_id=guild_id))
+            logger.info("bot_guild_settings: создана запись для guild_id=%s", guild_id)
+
+        _upsert_guild_setting_value(session, guild_id, "prefix", prefix)
+        logger.info("bot_guild_setting_values: обновлён prefix=%s для guild_id=%s", prefix, guild_id)
 
 
 def seed_bot_settings(values: dict) -> None:

@@ -1,4 +1,4 @@
-"""Кэш runtime-настроек из MySQL."""
+"""Кэш runtime-настроек из MySQL (схема PrimateKing-web migration 005)."""
 
 import logging
 import time
@@ -10,11 +10,22 @@ from models.bot_setting import BotSetting
 from models.command_setting import CommandSetting
 from models.function_setting import FunctionSetting
 from models.guild_setting import GuildSetting
+from models.guild_setting_value import GuildSettingValue
+from models.setting_definition import SettingDefinition
 from utils.database import get_session
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_PREFIX = "$"
+
+# Fallback, если bot_setting_definitions ещё не засеяны панелью (LEGACY_GUILD_FIELD_CATALOG).
+GUILD_SETTING_DEFAULTS: dict[str, Any] = {
+    "prefix": "$",
+    "language": "ru",
+    "status_rotation_enabled": True,
+    "status_rotation_interval": 60,
+    "log_channel_id": None,
+}
 
 DEFAULT_BOT_SETTINGS: dict[str, Any] = {
     "time_sleep": 5,
@@ -30,6 +41,9 @@ DEFAULT_BOT_SETTINGS: dict[str, Any] = {
     "api_tokens": 500,
 }
 
+# Глобальные ключи канала логов (панель: guild log_channel_id или global deleted_messages_channel).
+GLOBAL_LOG_CHANNEL_KEYS = ("log_channel_id", "deleted_messages_channel")
+
 _global_cache: "ConfigCache | None" = None
 
 
@@ -40,6 +54,68 @@ def set_global_config_cache(cache: "ConfigCache") -> None:
 
 def get_global_config_cache() -> "ConfigCache | None":
     return _global_cache
+
+
+def _coerce_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _guild_settings_from_data(data: Any) -> "GuildRuntimeSettings":
+    payload = data if isinstance(data, dict) else {}
+    return GuildRuntimeSettings(
+        prefix=str(payload.get("prefix") or DEFAULT_PREFIX),
+        language=str(payload.get("language") or "ru"),
+        log_channel_id=_coerce_int(payload.get("log_channel_id")),
+        status_rotation_enabled=bool(payload.get("status_rotation_enabled", True)),
+        status_rotation_interval=int(payload.get("status_rotation_interval") or 60),
+    )
+
+
+def _guild_definition_defaults(definition_rows: list[SettingDefinition]) -> dict[str, Any]:
+    if definition_rows:
+        return {row.setting_key: row.default_json for row in definition_rows}
+    return dict(GUILD_SETTING_DEFAULTS)
+
+
+def _guild_values_by_guild(value_rows: list[GuildSettingValue]) -> dict[int, dict[str, Any]]:
+    result: dict[int, dict[str, Any]] = {}
+    for row in value_rows:
+        result.setdefault(row.guild_id, {})[row.setting_key] = row.value_json
+    return result
+
+
+def _resolve_guild_data(
+    definition_defaults: dict[str, Any],
+    stored_values: dict[str, Any],
+) -> dict[str, Any]:
+    data = dict(definition_defaults)
+    data.update(stored_values)
+    return data
+
+
+def _bot_settings_from_rows(
+    rows: list[BotSetting],
+    global_definition_rows: list[SettingDefinition],
+) -> dict[str, Any]:
+    bot_settings = dict(DEFAULT_BOT_SETTINGS)
+    stored = {row.setting_key: row.value_json for row in rows}
+    seen: set[str] = set()
+
+    for definition in global_definition_rows:
+        key = definition.setting_key
+        seen.add(key)
+        bot_settings[key] = stored.get(key, definition.default_json)
+
+    for key, value in stored.items():
+        if key not in seen:
+            bot_settings[key] = value
+
+    return bot_settings
 
 
 @dataclass
@@ -79,34 +155,39 @@ class ConfigCache:
         try:
             with get_session() as session:
                 guild_rows = session.query(GuildSetting).all()
+                guild_value_rows = session.query(GuildSettingValue).all()
+                guild_definition_rows = (
+                    session.query(SettingDefinition).filter(SettingDefinition.scope == "guild").order_by(SettingDefinition.sort_order).all()
+                )
+                global_definition_rows = (
+                    session.query(SettingDefinition)
+                    .filter(SettingDefinition.scope == "global")
+                    .order_by(SettingDefinition.sort_order)
+                    .all()
+                )
                 command_rows = session.query(CommandSetting).all()
                 function_rows = session.query(FunctionSetting).all()
                 bot_rows = session.query(BotSetting).all()
 
+                definition_defaults = _guild_definition_defaults(guild_definition_rows)
+                values_by_guild = _guild_values_by_guild(guild_value_rows)
+
                 guild_settings: dict[int, GuildRuntimeSettings] = {}
                 guild_prefixes = {}
-                for row in guild_rows:
-                    guild_settings[row.guild_id] = GuildRuntimeSettings(
-                        prefix=row.prefix or DEFAULT_PREFIX,
-                        language=row.language or "ru",
-                        log_channel_id=row.log_channel_id,
-                        status_rotation_enabled=bool(row.status_rotation_enabled),
-                        status_rotation_interval=int(row.status_rotation_interval or 60),
-                    )
-                    guild_prefixes[row.guild_id] = row.prefix or DEFAULT_PREFIX
+                all_guild_ids = {row.guild_id for row in guild_rows} | set(values_by_guild.keys())
+                for guild_id in all_guild_ids:
+                    stored = values_by_guild.get(guild_id, {})
+                    data = _resolve_guild_data(definition_defaults, stored)
+                    runtime = _guild_settings_from_data(data)
+                    guild_settings[guild_id] = runtime
+                    guild_prefixes[guild_id] = runtime.prefix
 
                 command_enabled = {
-                    self._make_command_key(row.guild_id, row.command_type, row.command_name): row.enabled
-                    for row in command_rows
+                    self._make_command_key(row.guild_id, row.command_type, row.command_name): row.enabled for row in command_rows
                 }
-                function_enabled = {
-                    self._make_function_key(row.guild_id, row.function_name): row.enabled
-                    for row in function_rows
-                }
+                function_enabled = {self._make_function_key(row.guild_id, row.function_name): row.enabled for row in function_rows}
 
-                bot_settings = dict(DEFAULT_BOT_SETTINGS)
-                for row in bot_rows:
-                    bot_settings[row.setting_key] = row.value_json
+                bot_settings = _bot_settings_from_rows(bot_rows, global_definition_rows)
 
             self._config = RuntimeConfig(
                 guild_settings=guild_settings,
@@ -136,7 +217,16 @@ class ConfigCache:
         return self.get_guild_settings(guild_id).prefix
 
     def get_log_channel_id(self, guild_id: int | None) -> int | None:
-        return self.get_guild_settings(guild_id).log_channel_id
+        guild_value = self.get_guild_settings(guild_id).log_channel_id
+        if guild_value is not None:
+            return guild_value
+
+        config = self.get_config()
+        for key in GLOBAL_LOG_CHANNEL_KEYS:
+            value = _coerce_int(config.bot_settings.get(key))
+            if value is not None:
+                return value
+        return None
 
     def get_bot_setting(self, key: str, default: Any = None) -> Any:
         config = self.get_config()

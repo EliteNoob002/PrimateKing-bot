@@ -11,6 +11,25 @@ from utils.database import get_session
 from utils.decorators import function_enabled_check
 
 
+async def _resolve_log_channel(bot, guild, channel_id):
+    """Ищет текстовый канал логов: кэш guild → кэш бота → fetch API."""
+    if guild is None or channel_id is None:
+        return None
+
+    channel = guild.get_channel(channel_id) or bot.get_channel(channel_id)
+    if isinstance(channel, discord.abc.Messageable):
+        return channel
+
+    try:
+        fetched = await bot.fetch_channel(channel_id)
+        if isinstance(fetched, discord.abc.Messageable):
+            return fetched
+    except discord.DiscordException:
+        logging.debug("fetch_channel(%s) не удался", channel_id, exc_info=True)
+
+    return None
+
+
 def setup_message_events(bot):
     """Регистрирует события сообщений"""
 
@@ -57,10 +76,23 @@ def setup_message_events(bot):
             return
 
         cache = getattr(bot, "config_cache", None)
-        channel_id = cache.get_log_channel_id(message.guild.id if message.guild else None) if cache else None
-        log_channel = bot.get_channel(channel_id) if channel_id else None
+        guild_id = message.guild.id if message.guild else None
+        channel_id = cache.get_log_channel_id(guild_id) if cache else None
+        log_channel = await _resolve_log_channel(bot, message.guild, channel_id)
         if not log_channel:
-            logging.warning("Не удалось найти канал логов удалённых сообщений.")
+            if not channel_id:
+                logging.warning(
+                    "Канал логов удалённых сообщений не настроен (guild_id=%s). "
+                    "Задайте log_channel_id для сервера или глобально "
+                    "(deleted_messages_channel / log_channel_id в разделе «Глобальные»).",
+                    guild_id,
+                )
+            else:
+                logging.warning(
+                    "Не удалось найти канал логов удалённых сообщений (guild_id=%s, channel_id=%s). Проверьте ID канала и права бота.",
+                    guild_id,
+                    channel_id,
+                )
             return
 
         author_info = f"{message.author} (ID: {message.author.id})"
