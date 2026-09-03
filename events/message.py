@@ -2,13 +2,39 @@
 
 import logging
 from datetime import datetime, timezone
-from io import StringIO
+from io import BytesIO, StringIO
 
 import discord
 
 from models.user import User
 from utils.database import get_session
 from utils.decorators import function_enabled_check
+
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+async def _download_attachments(attachments):
+    """Скачивает вложения удалённого сообщения, пока их CDN-ссылки ещё живы."""
+    files = []
+    failed_names = []
+    for att in attachments:
+        try:
+            data = await att.read()
+        except discord.HTTPException as exc:
+            logging.warning("Не удалось скачать вложение удалённого сообщения %s: %s", att.url, exc)
+            failed_names.append(att.filename)
+            continue
+        files.append(discord.File(BytesIO(data), filename=att.filename))
+    return files, failed_names
+
+
+async def _send_log(log_channel, embed, files=None):
+    """Отправляет embed лога, при провале из-за вложений повторяет без них."""
+    try:
+        await log_channel.send(embed=embed, files=files or None)
+    except discord.HTTPException as exc:
+        logging.warning("Не удалось отправить вложения удалённого сообщения в лог: %s", exc)
+        await log_channel.send(embed=embed)
 
 
 async def _resolve_log_channel(bot, guild, channel_id):
@@ -75,6 +101,8 @@ def setup_message_events(bot):
         if message.author.bot:
             return
 
+        files, failed_downloads = await _download_attachments(message.attachments)
+
         cache = getattr(bot, "config_cache", None)
         guild_id = message.guild.id if message.guild else None
         channel_id = cache.get_log_channel_id(guild_id) if cache else None
@@ -99,7 +127,9 @@ def setup_message_events(bot):
         channel_info = f"#{message.channel.name} (ID: {message.channel.id})"
         created_info = str(message.created_at)
         message_id = message.id
-        attachments = "\n               ".join([att.url for att in message.attachments]) if message.attachments else "Нет"
+        attachments = "\n               ".join(att.filename for att in message.attachments) if message.attachments else "Нет"
+        if failed_downloads:
+            attachments += f"\n(не удалось сохранить: {', '.join(failed_downloads)})"
         text = message.content or ""
 
         embed = discord.Embed(title="🗑️ Сообщение удалено", color=discord.Color.red(), timestamp=datetime.now(timezone.utc))
@@ -108,9 +138,13 @@ def setup_message_events(bot):
         embed.add_field(name="Вложения", value=attachments, inline=False)
         embed.set_footer(text=f"ID сообщения: {message_id}")
 
+        first_image = next((f for f in files if f.filename.lower().endswith(IMAGE_EXTENSIONS)), None)
+        if first_image:
+            embed.set_image(url=f"attachment://{first_image.filename}")
+
         if 0 < len(text) <= 1000:
             embed.add_field(name="Содержимое", value=text, inline=False)
-            await log_channel.send(embed=embed)
+            await _send_log(log_channel, embed, files)
 
             logging.info(
                 f"Удалено сообщение от {author_info} в {channel_info}\n"
@@ -122,7 +156,7 @@ def setup_message_events(bot):
             )
 
         elif len(text) > 1000:
-            await log_channel.send(embed=embed)
+            await _send_log(log_channel, embed, files)
 
             file_buffer = StringIO(text)
             file = discord.File(fp=file_buffer, filename=f"deleted_message_{message_id}.txt")
@@ -138,7 +172,7 @@ def setup_message_events(bot):
             )
 
         else:
-            await log_channel.send(embed=embed)
+            await _send_log(log_channel, embed, files)
 
             logging.info(
                 f"Удалено сообщение без текста от {author_info} в {channel_info}\n"
