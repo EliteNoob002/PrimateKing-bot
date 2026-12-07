@@ -74,18 +74,6 @@
 - **ConfigCache** — быстрый доступ к настройкам из общей с панелью MySQL
 - **Web-панель** — редактирование prefix, команд, статусов и других runtime-настроек
 
-## Подключение к Discord
-
-При `DISCORD_PROXY_ENABLED=true` укажите HTTP-прокси с поддержкой `CONNECT` в `DISCORD_PROXY_URL`. Basic Auth можно передать в URL или через `DISCORD_PROXY_USER` и `DISCORD_PROXY_PASS`. При запуске бот показывает в консоли результат проверки TCP, HTTPS-туннеля, авторизации Discord и подключения к Gateway.
-
-## Поставка
-
-GitHub Actions собирает архив с исходниками и wheel-пакетами для Ubuntu 24.04 x86‑64 и Python 3.12, проверяет его зависимости и запускает тесты. Dependabot еженедельно предлагает обновления Python-зависимостей и GitHub Actions. Продакшен запускается вручную из `main` через `Bot CI and release` с `deploy_production`.
-
-Для первого перехода создайте сервисного пользователя и группу `primateking`, установите `python3.12-venv` и подготовьте `/etc/primateking/bot.env` для `EnvironmentFile`. Скопируйте `deploy/botdis.service` с сохранением старого юнита для отката. Установите `scripts/install-release.sh` как `/usr/local/bin/primateking-install-release` с владельцем `root` и правами `0755`. Дайте пользователю деплоя доступ на запись в `/opt/primateking` и право на `sudo -n /usr/bin/systemctl restart botdis.service`. Пользователю сервиса нужен доступ на чтение и исполнение файлов релиза. Веб-панель должна читать `/var/lib/primateking/logs/bot.log` через настройку `LOG_PATH_BOT`.
-
-Настройте окружение `production` в GitHub. Оно использует переменные `DEPLOY_HOST` и `DEPLOY_USER`, а также секреты `DEPLOY_SSH_KEY` и `DEPLOY_KNOWN_HOSTS`. После `systemctl daemon-reload` запустите поставку. Systemd ждёт сигнала готовности от бота после подключения к Discord. При сбое установщик возвращает предыдущий релиз и перезапускает сервис. При первом переходе с прежнего юнита возврат к нему выполняется из сохранённой копии. Старый checkout можно убрать после проверки релиза и сценария возврата.
-
 ---
 
 <div align="center">
