@@ -54,8 +54,8 @@ def function_enabled_check(function_name: str):
     return decorator
 
 
-def slash_command_check():
-    """Проверка для slash-команд через ConfigCache."""
+def slash_command_check(name: str | None = None):
+    """Проверяет команду или переключатель её действия из меню участника."""
 
     async def predicate(interaction):
         cache = getattr(interaction.client, "config_cache", None)
@@ -63,7 +63,7 @@ def slash_command_check():
             return True
 
         guild_id = interaction.guild.id if interaction.guild else None
-        command_name = interaction.command.name
+        command_name = name or interaction.command.name
         enabled = cache.is_command_enabled(guild_id, "slash", command_name)
         if not enabled:
             logging.debug("Slash command %s disabled for guild %s", command_name, guild_id)

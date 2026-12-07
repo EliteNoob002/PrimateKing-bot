@@ -3,7 +3,9 @@
 import base64
 import logging
 import os
-from datetime import datetime
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import aiohttp
 
@@ -35,9 +37,8 @@ async def request_image_generation(session, user_input):
         if response.status == 200:
             try:
                 image_base64 = response_json["data"][0]["b64_json"]
-            except (KeyError, IndexError):
-                logging.error("Неожиданный формат ответа Images API: %s", response_json)
-                raise Exception("Неожиданный формат ответа при генерации изображения")
+            except (KeyError, IndexError, TypeError) as error:
+                raise RuntimeError("Неожиданный формат ответа Images API") from error
             logging.info("Сгенерированная картинка получена")
             return image_base64
         elif "error" in response_json:
@@ -48,18 +49,6 @@ async def request_image_generation(session, user_input):
         else:
             logging.error(f"Неизвестная ошибка: {response.status}, Тело: {await response.text()}")
             raise Exception("Неизвестная ошибка при генерации изображения")
-
-
-async def save_image(image_base64, user):
-    """Сохраняет изображение во временную папку"""
-    image_data = base64.b64decode(image_base64)
-    date = datetime.now().strftime("%Y%m%d_%H%M%S")
-    image_path = f"gpt_img_temp/{user}_{date}.jpeg"
-    os.makedirs("gpt_img_temp", exist_ok=True)
-    with open(image_path, "wb") as file:
-        file.write(image_data)
-    logging.info("Сгенерированная картинка успешно сохранена")
-    return image_path
 
 
 async def _handle_upload_error(status: int, error_body: dict) -> None:
@@ -143,12 +132,15 @@ async def upload_to_server(file_path, user):
                 await _handle_upload_error(response.status, error_body)
 
 
-async def generate_and_save_image(user_input, user):
-    """Генерирует изображение и сохраняет его на сервере"""
-    async with aiohttp.ClientSession() as session:
+async def generate_and_save_image(user_input: str, user: str) -> tuple[str, bytes]:
+    """Возвращает ссылку для скачивания и исходные байты для Discord."""
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120, connect=10)) as session:
         image_base64 = await request_image_generation(session, user_input)
 
-    image_path = await save_image(image_base64, user)
-    image_url = await upload_to_server(image_path, user)
-    os.remove(image_path)
-    return image_url
+    image_data = base64.b64decode(image_base64)
+    filename = re.sub(r"[^a-zA-Z0-9_-]", "_", user)[:40] or "discord"
+    with TemporaryDirectory(prefix="primateking-art-") as temp_dir:
+        image_path = Path(temp_dir, f"{filename}.jpeg")
+        image_path.write_bytes(image_data)
+        image_url = await upload_to_server(image_path, user)
+    return image_url, image_data

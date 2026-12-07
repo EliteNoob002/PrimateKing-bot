@@ -1,5 +1,5 @@
 # Discord bot core
-discord.py==2.4.0
+discord.py==2.7.1
 
 # HTTP / сети
 aiohttp==3.11.8

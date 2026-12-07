@@ -34,10 +34,7 @@ def _requests_proxies() -> Optional[dict[str, str]]:
         p = urlparse(proxy_url)
         user = quote(proxy_auth.login, safe="")
         password = quote(proxy_auth.password or "", safe="")
-        host = p.hostname or ""
-        netloc = f"{user}:{password}@{host}"
-        if p.port:
-            netloc += f":{p.port}"
+        netloc = f"{user}:{password}@{p.netloc}"
         proxy_for_requests = urlunparse((p.scheme, netloc, p.path or "", p.params, p.query, p.fragment))
     else:
         proxy_for_requests = proxy_url

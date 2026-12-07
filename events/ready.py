@@ -1,100 +1,77 @@
-"""Событие on_ready"""
+"""Одноразовые действия после первого подключения к Discord."""
 
 import asyncio
 import logging
+import os
 import socket
 
 import aiohttp
 
-from services.api_sync import send_commands_to_api
+from services.api_sync import PanelSyncResult, send_commands_to_api
 from services.guild_sync import sync_guild_names_from_discord
 from tasks.status_rotation import create_rotate_status_task
 from utils.bootstrap_settings import load_bootstrap_settings
-from utils.proxy import get_proxy
+from utils.proxy import get_proxy, startup_log
 
 
-async def _ensure_http_session(client):
-    """Обеспечивает наличие HTTP сессии с правильными настройками"""
-    sess = getattr(client.http, "_HTTPClient__session", None)
-    if (not isinstance(sess, aiohttp.ClientSession)) or getattr(sess, "closed", True):
-        connector = aiohttp.TCPConnector(
-            family=socket.AF_INET,
-            ttl_dns_cache=300,
-            force_close=False,
-        )
-        default_timeout = aiohttp.ClientTimeout(
-            total=None,
-            connect=60,
-            sock_connect=60,
-            sock_read=60,
-        )
-        client.http._HTTPClient__session = aiohttp.ClientSession(
-            connector=connector,
-            timeout=default_timeout,
-        )
+def _notify_systemd_ready() -> None:
+    address = os.getenv("NOTIFY_SOCKET")
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+        notifier.sendto(b"READY=1", address)
 
 
-async def _post_discord_webhook(url: str, content: str):
-    """Отправляет сообщение в Discord webhook"""
-    timeout = aiohttp.ClientTimeout(total=8)
+async def _post_discord_webhook(url: str, content: str) -> None:
     proxy, proxy_auth = get_proxy()
-    async with aiohttp.ClientSession(timeout=timeout) as s:
-        kw = {}
-        if proxy and ("discord.com" in url or "discordapp.com" in url):
-            kw["proxy"] = proxy
-            if proxy_auth:
-                kw["proxy_auth"] = proxy_auth
-        await s.post(url, json={"content": content}, **kw)
+    async with (
+        aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session,
+        session.post(url, json={"content": content}, proxy=proxy, proxy_auth=proxy_auth) as response,
+    ):
+        response.raise_for_status()
 
 
 def setup_ready_event(bot):
-    """Регистрирует событие on_ready"""
+    """Запускает ротацию, уведомления и синхронизацию один раз на процесс."""
+    initialized = False
+    rotate_status = create_rotate_status_task(bot)
 
     @bot.event
     async def on_ready():
-        await _ensure_http_session(bot)
-        print(f"Logged in as {bot.user} (ID: {bot.user.id})")
+        nonlocal initialized
+        if initialized:
+            return
+        initialized = True
 
+        startup_log.info("Discord Gateway: бот готов (%s, ID %s)", bot.user, bot.user.id)
         try:
-            synced = await bot.tree.sync()
-            print(f"Synced {len(synced)} command(s)")
-        except Exception as e:
-            print(e)
-        print("------")
-
-        settings = load_bootstrap_settings()
-        tasks = []
-        for url in (settings.webhook_dev, settings.webhook_pk):
-            if url:
-                tasks.append(_post_discord_webhook(url, f"Бот {bot.user} запущен"))
-
-        if tasks:
-
-            async def _fanout():
-                results = await asyncio.gather(*tasks, return_exceptions=True)
-                for r in results:
-                    if isinstance(r, Exception):
-                        logging.error("Webhook send failed: %s", r)
-
-            asyncio.create_task(_fanout())
-
-        rotate_status = create_rotate_status_task(bot)
-        if not rotate_status.is_running():
             rotate_status.start()
+        except Exception:
+            logging.exception("Ошибка при запуске ротации статуса")
+        else:
+            _notify_systemd_ready()
+        settings = load_bootstrap_settings()
+        jobs = {
+            "команды Discord": bot.tree.sync(),
+            "имена серверов": asyncio.to_thread(sync_guild_names_from_discord, bot),
+            "каталог панели": asyncio.to_thread(send_commands_to_api, bot),
+        }
+        for label, url in (("DEV", settings.webhook_dev), ("PK", settings.webhook_pk)):
+            if url:
+                jobs[f"вебхук {label}"] = _post_discord_webhook(url, f"Бот {bot.user} запущен")
 
-        async def _sync_guilds():
-            try:
-                await asyncio.to_thread(sync_guild_names_from_discord, bot)
-            except Exception:
-                logging.exception("Ошибка синхронизации bot_guild_settings")
+        results = dict(zip(jobs, await asyncio.gather(*jobs.values(), return_exceptions=True)))
+        for label, result in results.items():
+            if isinstance(result, BaseException):
+                logging.error("Ошибка при запуске (%s)", label, exc_info=result)
 
-        asyncio.create_task(_sync_guilds())
-
-        async def _sync_api():
-            try:
-                await asyncio.sleep(1)
-                await asyncio.to_thread(send_commands_to_api, bot)
-            except Exception:
-                logging.exception("Ошибка при синхронизации команд с API")
-
-        asyncio.create_task(_sync_api())
+        discord_result = results["команды Discord"]
+        panel_result = results["каталог панели"]
+        startup_log.info(
+            "Итог запуска · Команд в Discord — %s · Синхронизация с панелью — %s · Ротация статуса — %s",
+            len(discord_result) if isinstance(discord_result, list) else "ошибка регистрации",
+            panel_result.value if isinstance(panel_result, PanelSyncResult) else PanelSyncResult.FAILED.value,
+            "запущена" if rotate_status.is_running() else "не работает",
+        )

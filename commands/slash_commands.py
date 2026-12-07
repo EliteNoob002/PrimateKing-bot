@@ -1,14 +1,9 @@
 """Slash команды бота"""
 
-import io
+import asyncio
 import logging
-import os
 import random
-import re
-import time
-import uuid
 from typing import Optional
-from urllib.parse import urlparse
 
 import aiohttp
 import discord
@@ -18,14 +13,46 @@ from models.user import User
 from services.ssh import execute_ssh_command
 from services.telegram import await_telegram_notification
 from services.yandex_gpt import yandexgpt
-from services.yandex_gpt_art import generate_and_save_image
-from ui.views import ImageView
+from ui.views import ART_PROMPT_LIMIT, render_art
 from utils.bootstrap_settings import load_bootstrap_settings
 from utils.database import get_session
 from utils.decorators import slash_command_check
-from utils.errors import translate_yandex_error
 
 settings = load_bootstrap_settings()
+
+
+def _read_count(user_id: int) -> int:
+    with get_session() as session:
+        return session.query(User.count).filter_by(id=user_id).scalar() or 0
+
+
+async def _show_count(interaction: discord.Interaction, member: discord.Member) -> None:
+    await interaction.response.defer()
+    if member.id == settings.bot_id:
+        result = "Его невозможно послать"
+    else:
+        count = await asyncio.to_thread(_read_count, member.id)
+        result = f"### {count:,}\nПослали".replace(",", "\u00a0")
+    name = discord.utils.escape_markdown(member.display_name)
+    view = discord.ui.LayoutView().add_item(
+        discord.ui.Container(
+            discord.ui.Section(
+                discord.ui.TextDisplay(f"**Статистика примата**\n{name}"),
+                discord.ui.TextDisplay(result),
+                accessory=discord.ui.Thumbnail(member.display_avatar.url),
+            ),
+            accent_colour=discord.Colour.gold(),
+        )
+    )
+    await interaction.edit_original_response(view=view, allowed_mentions=discord.AllowedMentions.none())
+
+
+async def _show_avatar(interaction: discord.Interaction, member: discord.Member) -> None:
+    avatar_url = member.display_avatar.with_size(1024).url
+    card = discord.Embed(title=f"Аватар · {member.display_name}", colour=discord.Colour.blurple())
+    card.set_image(url=avatar_url)
+    view = discord.ui.View().add_item(discord.ui.Button(label="Открыть оригинал", url=avatar_url))
+    await interaction.response.send_message(embed=card, view=view, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def check_image(url: str) -> bool:
@@ -83,53 +110,31 @@ def setup_slash_commands(bot):
         logging.info(f"{author.mention} {author.name} использовал команду sas")
         await interaction.response.send_message(f"{author.mention} соси")
 
-    @bot.tree.command(name="count", description="Узнать сколько раз кто-то был послан нахуй")
+    @bot.tree.command(name="count", description="Посмотреть статистику примата")
+    @app_commands.guild_only()
     @slash_command_check()
-    @app_commands.describe(target="Выберите цель")
-    async def count(interaction: discord.Interaction, target: discord.Member):
-        logging.info(f"{interaction.user.mention} {interaction.user.name} использовал команду count")
-        if interaction.user == target:
-            member = interaction.user
-            with get_session() as session:
-                user = session.query(User).filter(User.id == member.id).first()
-                if user is None:
-                    embed = discord.Embed(title=("Тебя ещё ни разу не посылали нахуй"), color=0xFF0000)
-                    embed.set_thumbnail(url=member.avatar)
-                    await interaction.response.send_message(embed=embed)
-                else:
-                    embed = discord.Embed(title=(f"Тебя послали нахуй {user.count} раз"), color=0xFF0000)
-                    embed.set_thumbnail(url=member.avatar)
-                    await interaction.response.send_message(embed=embed)
-        elif target.id == settings.bot_id:
-            embed = discord.Embed(title=("Его невозможно послать"), color=0xFF0000)
-            embed.set_thumbnail(url=target.avatar)
-            await interaction.response.send_message(embed=embed)
-        else:
-            with get_session() as session:
-                user = session.query(User).filter(User.id == target.id).first()
-                if user is None:
-                    embed = discord.Embed(title=(f"{target.name} ещё ни разу не был послан нахуй "), color=0xFF0000)
-                    embed.set_thumbnail(url=target.avatar)
-                    await interaction.response.send_message(embed=embed)
-                else:
-                    embed = discord.Embed(title=(f"{target.name} был послан нахуй {user.count} раз"), color=0xFF0000)
-                    embed.set_thumbnail(url=target.avatar)
-                    await interaction.response.send_message(embed=embed)
+    @app_commands.describe(target="Чью статистику показать. По умолчанию — вашу")
+    async def count(interaction: discord.Interaction, target: discord.Member | None = None):
+        await _show_count(interaction, target or interaction.user)
 
-    @bot.tree.command(name="avatar", description="С помощью этой команды можно получить аватарку участников сервера")
+    @bot.tree.command(name="avatar", description="Показать аватар участника сервера")
+    @app_commands.guild_only()
     @slash_command_check()
-    @app_commands.describe(target="Выберите цель")
-    async def avatar(interaction: discord.Interaction, target: discord.Member):
-        logging.info(f"{interaction.user.mention} {interaction.user.name} использовал команду avatar")
-        if target is None:
-            target = interaction.user
-        embed = discord.Embed(
-            color=0x22FF00,
-            title=f"Аватар участника - {target.name}",
-            description=f"[Нажмите что бы скачать аватар]({target.avatar})",
-        )
-        embed.set_image(url=target.avatar)
-        await interaction.response.send_message(embed=embed)
+    @app_commands.describe(target="Чей аватар показать. По умолчанию — ваш")
+    async def avatar(interaction: discord.Interaction, target: discord.Member | None = None):
+        await _show_avatar(interaction, target or interaction.user)
+
+    @bot.tree.context_menu(name="Показать аватар")
+    @app_commands.guild_only()
+    @slash_command_check("avatar")
+    async def avatar_menu(interaction: discord.Interaction, target: discord.Member):
+        await _show_avatar(interaction, target)
+
+    @bot.tree.context_menu(name="Статистика примата")
+    @app_commands.guild_only()
+    @slash_command_check("count")
+    async def count_menu(interaction: discord.Interaction, target: discord.Member):
+        await _show_count(interaction, target)
 
     @bot.tree.command(name="poslat", description="Можно послать кого то нахуй")
     @slash_command_check()
@@ -183,31 +188,6 @@ def setup_slash_commands(bot):
                 title="⚠️ Внимание",
             )
             await interaction.response.send_message("У тебя нет доступа к этой команде", ephemeral=True)
-
-    @bot.tree.command(name="update", description="Обновление файлов бота")
-    @slash_command_check()
-    async def update(interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-
-        if interaction.user.id == settings.discord_owner_id:
-            logging.info(f"{interaction.user.mention} {interaction.user.name} использовал команду update")
-            await await_telegram_notification(
-                f"{interaction.user.name} (id={interaction.user.id}) выполнил /update.",
-                title="✅ Админ",
-            )
-
-            data = execute_ssh_command("cd PrimateKing-bot \n git pull")
-
-            await interaction.followup.send(f"Эй {interaction.user.mention}! Вот результат:\n```bash\n{data}\n```", ephemeral=True)
-
-        else:
-            logging.info(f"{interaction.user.mention} {interaction.user.name} попытался использовать команду update")
-            await await_telegram_notification(
-                f"{interaction.user.name} (id={interaction.user.id}) попытался вызвать /update без прав.",
-                title="⚠️ Внимание",
-            )
-
-            await interaction.followup.send("⛔ У тебя нет доступа к этой команде.", ephemeral=True)
 
     @bot.tree.command(name="telegram_test", description="Тестовое уведомление в Telegram (только админ)")
     @slash_command_check()
@@ -263,69 +243,17 @@ def setup_slash_commands(bot):
     @slash_command_check()
     @app_commands.describe(user_input="Введите запрос")
     async def gpt(interaction: discord.Interaction, user_input: str):
-        user = interaction.user
+        await interaction.response.defer()
+        answer = await yandexgpt(user_input)
+        message = f"**Запрос**\n{user_input}\n\n**Ответ GPT**\n{answer}"
+        for index in range(0, len(message), 1900):
+            await interaction.followup.send(message[index : index + 1900], allowed_mentions=discord.AllowedMentions.none())
 
-        try:
-            await interaction.response.defer()
-            answer = await yandexgpt(user_input)
-            if len(answer) > 2000:
-                parts = [answer[i : i + 2000] for i in range(0, len(answer), 2000)]
-                for part in parts:
-                    await interaction.followup.send(part)
-            else:
-                await interaction.followup.send(f'{user.mention} спросил "{user_input}"\n\nОтвет GPT: \n\n{answer}')
-        except Exception as e:
-            await interaction.followup.send("Произошла ошибка при обращении к функции YandexGPT")
-            logging.error(f"Произошла ошибка при обращении к функции YandexGPT: {e}")
-
-    @bot.tree.command(name="gpt_art", description="Генерация картинки")
+    @bot.tree.command(name="gpt_art", description="Сгенерировать изображение по промпту")
     @slash_command_check()
-    @app_commands.describe(user_input="Введите промт")
-    async def gpt_art(interaction: discord.Interaction, user_input: str):
-        user = interaction.user.name
-        try:
-            await interaction.response.defer()
-            logging.info(f"Начата генерация картинки. Промт: {user_input}")
-
-            gpt_img_url = await generate_and_save_image(user_input, user)
-            logging.info(f"Ссылка на сгенерированное изображение: {gpt_img_url}")
-
-            async with aiohttp.ClientSession() as session, session.get(gpt_img_url) as resp:
-                if resp.status != 200:
-                    raise RuntimeError(f"Не удалось скачать изображение: HTTP {resp.status}")
-                image_bytes = await resp.read()
-
-            parsed = urlparse(gpt_img_url)
-            basename = os.path.basename(parsed.path)
-            _, ext = os.path.splitext(basename)
-            if not ext:
-                ext = ".jpeg"
-
-            safe_user = re.sub(r"[^a-zA-Z0-9]+", "", user.lower()) or "user"
-            timestamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-            rand = uuid.uuid4().hex[:6]
-            attachment_filename = f"gptart-{safe_user}-{timestamp}-{rand}{ext}"
-
-            file = discord.File(fp=io.BytesIO(image_bytes), filename=attachment_filename)
-
-            embed = discord.Embed(
-                title="Сгенерированное изображение",
-                description="Вот изображение, созданное на основе вашего запроса:",
-                color=discord.Color.blue(),
-            )
-            embed.set_image(url=f"attachment://{attachment_filename}")
-
-            view = ImageView(image_url=gpt_img_url, prompt=user_input, bot=bot)
-            await interaction.followup.send(embed=embed, file=file, view=view)
-            bot.add_view(view)
-
-        except Exception as e:
-            translated = translate_yandex_error(str(e))
-            await interaction.followup.send(f"❗ {translated}", ephemeral=True)
-            if isinstance(e, ValueError):
-                logging.warning("YandexGPT ART: %s", e)
-            else:
-                logging.error("Ошибка YandexGPT ART: %s", e, exc_info=True)
+    @app_commands.describe(user_input="Опишите изображение")
+    async def gpt_art(interaction: discord.Interaction, user_input: app_commands.Range[str, 1, ART_PROMPT_LIMIT]):
+        await render_art(interaction, user_input)
 
     @bot.tree.command(name="send_blin", description="Отправить блин с говном")
     @slash_command_check()

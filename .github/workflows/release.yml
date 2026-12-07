@@ -1,0 +1,76 @@
+name: Bot CI and release
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: Deploy this main-branch commit to production
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Assemble offline release
+        run: bash scripts/build-release.sh "$GITHUB_SHA" "$RUNNER_TEMP/primateking-release"
+      - name: Test release dependencies
+        run: |
+          python -m pip install --no-index --find-links "$RUNNER_TEMP/primateking-release/wheels" -r requirements.txt
+          python -m pip install 'pytest==8.4.2'
+          python -m ruff check .
+          python -m pytest -q
+      - uses: actions/upload-artifact@v7
+        with:
+          name: primateking-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/primateking-release/bot.tar.gz
+            ${{ runner.temp }}/primateking-release/bot.tar.gz.sha256
+          if-no-files-found: error
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_production && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: primateking-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: primateking-${{ github.sha }}
+      - name: Install release via SSH
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER"
+          install -m 700 -d "$HOME/.ssh"
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/primateking"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/primateking_hosts"
+          options=(-i "$HOME/.ssh/primateking" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/primateking_hosts")
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          incoming=$(ssh "${options[@]}" "$target" 'mktemp -d')
+          [[ $incoming =~ ^/tmp/tmp\.[a-zA-Z0-9]+$ ]]
+          trap 'ssh "${options[@]}" "$target" "rm -f -- $incoming/bot.tar.gz $incoming/bot.tar.gz.sha256 && rmdir -- $incoming"' EXIT
+          scp "${options[@]}" bot.tar.gz bot.tar.gz.sha256 "$target:$incoming/"
+          ssh "${options[@]}" "$target" "cd '$incoming' && sha256sum --check bot.tar.gz.sha256 && /usr/local/bin/primateking-install-release '$GITHUB_SHA' bot.tar.gz"

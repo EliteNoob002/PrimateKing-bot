@@ -1,9 +1,9 @@
 """Интеграция с Yandex GPT API"""
 
-import json
+import asyncio
 import logging
 
-import requests
+import aiohttp
 
 from services.config_cache import get_global_config_cache
 from utils.bootstrap_settings import load_bootstrap_settings
@@ -17,7 +17,7 @@ async def yandexgpt(user_input):
         return "Yandex GPT не настроен"
 
     cache = get_global_config_cache()
-    max_tokens = cache.get_bot_setting("api_tokens", 500) if cache else 500
+    max_tokens = await asyncio.to_thread(cache.get_bot_setting, "api_tokens", 500) if cache else 500
 
     url = "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
 
@@ -40,20 +40,11 @@ async def yandexgpt(user_input):
         "x-folder-id": settings.yandex_folder_id,
     }
     try:
-        response = requests.post(url, headers=headers, data=json.dumps(data))
-
-        if response.status_code == 200:
-            answer_nonformat = response.json()
-            answer = answer_nonformat["result"]["alternatives"][0]["message"]["text"]
-            return answer
-        else:
-            logging.error(
-                "Ошибка POST запроса yandexgptapi. Код ошибки: %s, Текст: %s",
-                response.status_code,
-                response.text,
-            )
-            return "Ошибка запроса YandexGPTApi"
-
-    except Exception as e:
-        logging.error("Ошибка функции yandexgpt %s", e)
-        return "Ошибка запроса YandexGPTApi"
+        timeout = aiohttp.ClientTimeout(total=30, connect=5)
+        async with aiohttp.ClientSession(timeout=timeout) as session, session.post(url, headers=headers, json=data) as response:
+            response.raise_for_status()
+            payload = await response.json()
+            return payload["result"]["alternatives"][0]["message"]["text"]
+    except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as error:
+        logging.warning("Ошибка ответа YandexGPT: %s (HTTP %s)", type(error).__name__, getattr(error, "status", "—"))
+        return "Не удалось получить ответ от YandexGPT. Попробуйте позже."

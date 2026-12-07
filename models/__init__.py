@@ -1,4 +1,5 @@
 # Models package
+from models.art_prompt import ArtPrompt
 from models.bot_setting import BotSetting
 from models.command_setting import CommandSetting
 from models.function_setting import FunctionSetting
@@ -9,6 +10,7 @@ from models.settings_audit_log import SettingsAuditLog
 from models.user import User
 
 __all__ = [
+    "ArtPrompt",
     "User",
     "GuildSetting",
     "GuildSettingValue",

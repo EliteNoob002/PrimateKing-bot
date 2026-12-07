@@ -1,6 +1,5 @@
 """Ротация статусов бота"""
 
-import asyncio
 import logging
 import random
 
@@ -12,13 +11,12 @@ from discord.ext import tasks
 def create_rotate_status_task(bot):
     """Создаёт задачу ротации статуса для конкретного бота"""
 
-    @tasks.loop(seconds=None)
+    @tasks.loop(seconds=5)
     async def rotate_status():
         await bot.wait_until_ready()
 
         cache = getattr(bot, "config_cache", None)
         if cache is None:
-            await asyncio.sleep(5)
             return
 
         pools = (
@@ -27,21 +25,19 @@ def create_rotate_status_task(bot):
             (ActivityType.listening, cache.get_bot_setting("status_listening", [])),
         )
 
+        rotate_status.change_interval(seconds=max(1, int(cache.get_bot_setting("time_sleep", 5))))
         valid_pools = [(t, names) for t, names in pools if names]
         if not valid_pools:
-            await asyncio.sleep(int(cache.get_bot_setting("time_sleep", 5)))
             return
 
         act_type, names = random.choice(valid_pools)
         name = random.choice(names)
 
         try:
-            if not bot.is_ready() or bot.ws is None or getattr(bot.ws, "_closed", False):
+            if not bot.is_ready():
                 return
             await bot.change_presence(status=Status.online, activity=discord.Activity(name=name, type=act_type))
-        except (ConnectionResetError, Exception):
-            logging.critical("Потеря соединения при смене статуса", exc_info=True)
-
-        await asyncio.sleep(int(cache.get_bot_setting("time_sleep", 5)))
+        except (OSError, discord.DiscordException):
+            logging.warning("Не удалось сменить статус Discord", exc_info=True)
 
     return rotate_status

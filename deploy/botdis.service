@@ -1,0 +1,22 @@
+[Unit]
+Description=PrimateKing Discord Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=primateking
+Group=primateking
+WorkingDirectory=/var/lib/primateking
+StateDirectory=primateking
+EnvironmentFile=/etc/primateking/bot.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/primateking/current/.venv/bin/python /opt/primateking/current/src/main.py
+TimeoutStartSec=90
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

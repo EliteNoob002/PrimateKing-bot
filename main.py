@@ -1,11 +1,13 @@
 """Точка входа Discord бота PrimateKing"""
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import aiohttp
 import discord
 from discord.ext import commands
 
@@ -16,10 +18,11 @@ from events.message import setup_message_events
 from events.ready import setup_ready_event
 from services.config_cache import ConfigCache, set_global_config_cache
 from services.guild_sync import setup_guild_sync_events
+from ui.views import ArtAction
 from utils.bootstrap_settings import load_bootstrap_settings
 from utils.database import init_db
 from utils.prefix import get_prefix
-from utils.proxy import setup_proxy
+from utils.proxy import DiscordStartupError, check_proxy, describe_network_error, gateway_trace, get_proxy, startup_log
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -44,7 +47,12 @@ handler.setFormatter(JsonLogFormatter())
 logging.basicConfig(level=settings.log_level, handlers=[handler])
 logger = logging.getLogger("bot")
 
-setup_proxy()
+if __name__ == "__main__":
+    startup_console = logging.StreamHandler()
+    startup_console.setLevel(logging.INFO)
+    startup_console.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)-8s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S"))
+    startup_log.addHandler(startup_console)
+    discord.utils.setup_logging(root=False)
 
 init_db()
 
@@ -52,12 +60,23 @@ description = """PrimateKing"""
 
 intents = discord.Intents.default()
 intents.message_content = True
+try:
+    proxy, proxy_auth = get_proxy()
+except DiscordStartupError as error:
+    if __name__ != "__main__":
+        raise
+    startup_log.error("%s", error)
+    raise SystemExit(1) from None
 
 bot = commands.Bot(
     command_prefix=get_prefix,
     owner_id=settings.discord_owner_id,
     intents=intents,
+    proxy=proxy,
+    proxy_auth=proxy_auth,
+    http_trace=gateway_trace(),
 )
+bot.add_dynamic_items(ArtAction)
 
 config_cache = ConfigCache(ttl_seconds=settings.config_cache_ttl_seconds)
 try:
@@ -74,5 +93,32 @@ setup_guild_sync_events(bot)
 setup_message_events(bot)
 setup_error_handlers(bot)
 
+
+async def _run_bot() -> None:
+    async with bot:
+        if proxy:
+            await check_proxy(proxy, proxy_auth)
+        else:
+            startup_log.info("Прокси отключён (DISCORD_PROXY_ENABLED=false). Подключаюсь напрямую")
+
+        startup_log.info("Discord REST: начинаю авторизацию бота")
+        try:
+            async with asyncio.timeout(15):
+                await bot.login(settings.discord_token)
+        except discord.LoginFailure:
+            raise DiscordStartupError("Discord REST: токен бота отклонён") from None
+        except (discord.DiscordException, aiohttp.ClientError, OSError) as error:
+            raise DiscordStartupError(f"Discord REST: {describe_network_error(error)}") from None
+
+        startup_log.info("Discord REST: авторизация прошла. Подключаюсь к Gateway")
+        await bot.connect(reconnect=True)
+
+
 if __name__ == "__main__":
-    bot.run(settings.discord_token)
+    try:
+        asyncio.run(_run_bot())
+    except KeyboardInterrupt:
+        pass
+    except DiscordStartupError as error:
+        startup_log.error("%s", error)
+        raise SystemExit(1) from None

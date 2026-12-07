@@ -4,6 +4,7 @@ import inspect
 import logging
 import re
 import sys
+from enum import Enum
 from pathlib import Path
 
 import discord
@@ -17,6 +18,12 @@ from utils.bootstrap_settings import load_bootstrap_settings
 from utils.database import get_session
 
 PROJECT_MODULE_PREFIXES = ["commands", "events", "services", "utils", "models", "tasks", "ui"]
+
+
+class PanelSyncResult(Enum):
+    SUCCESS = "прошла"
+    SKIPPED = "пропущена"
+    FAILED = "ошибка"
 
 
 def get_panel_api_url() -> str | None:
@@ -257,7 +264,7 @@ def upsert_settings_to_mysql(commands_list: list[dict], guild_id: int | None = N
     logging.info("MySQL: upsert %d command/function settings", len(commands_list))
 
 
-def sync_catalog_to_panel(api_base: str, commands_list: list[dict]) -> None:
+def sync_catalog_to_panel(api_base: str, commands_list: list[dict]) -> PanelSyncResult:
     """Регистрирует и обновляет каталог команд в панели (POST /commands/sync)."""
     settings = load_bootstrap_settings()
     if not settings.panel_api_token:
@@ -265,7 +272,7 @@ def sync_catalog_to_panel(api_base: str, commands_list: list[dict]) -> None:
             "PANEL_API_TOKEN не задан — синхронизация каталога с панелью пропущена "
             "(нужен тот же секрет, что BOT_API_TOKEN на backend панели)."
         )
-        return
+        return PanelSyncResult.SKIPPED
 
     payload = {"items": [_to_panel_sync_item(cmd) for cmd in commands_list]}
     url = f"{api_base.rstrip('/')}/commands/sync"
@@ -287,15 +294,17 @@ def sync_catalog_to_panel(api_base: str, commands_list: list[dict]) -> None:
         )
     except Exception as e:
         logging.warning("Панель %s недоступна: %s", url, e)
+        return PanelSyncResult.FAILED
+    return PanelSyncResult.SUCCESS
 
 
-def send_commands_to_api(bot) -> None:
+def send_commands_to_api(bot) -> PanelSyncResult:
     """Синхронизирует команды: MySQL upsert + каталог панели через OpenAPI."""
     try:
         commands_list = parse_commands_and_functions(bot)
     except Exception as e:
         logging.error("parse_commands_and_functions() failed: %s", e, exc_info=True)
-        return
+        return PanelSyncResult.FAILED
 
     settings = load_bootstrap_settings()
     upsert_settings_to_mysql(commands_list, guild_id=None)
@@ -306,7 +315,6 @@ def send_commands_to_api(bot) -> None:
     api_base = settings.panel_api_url
     if not api_base:
         logging.info("PANEL_API_URL не задан — синхронизация с панелью пропущена.")
-        return
+        return PanelSyncResult.SKIPPED
 
-    sync_catalog_to_panel(api_base, commands_list)
-    logging.info("Синхронизация команд завершена: %d items", len(commands_list))
+    return sync_catalog_to_panel(api_base, commands_list)
