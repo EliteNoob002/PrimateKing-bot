@@ -21,7 +21,7 @@ cryptography>=42.0.5
 openai>=1.43.0,<2.0.0
 
 # Работа с БД (SQLAlchemy)
-SQLAlchemy==2.0.23
+SQLAlchemy==2.1.10
 pymysql==1.2.4
 alembic==1.14.0
 
