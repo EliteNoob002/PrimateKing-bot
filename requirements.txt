@@ -25,6 +25,3 @@ alembic==1.14.0
 # Прочее
 loguru==0.7.2
 Pillow==13.0.0
-
-# Dev / lint
-ruff==0.11.12

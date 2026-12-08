@@ -1,0 +1,85 @@
+name: Deploy PrimateKing Bot
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA from a successful build on main
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    environment: production
+    concurrency:
+      group: primateking-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      RELEASE_SHA: ${{ inputs.sha }}
+    steps:
+      - name: Find a successful main build by SHA
+        id: build
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! $RELEASE_SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Use the full 40-character commit SHA.'
+            exit 1
+          fi
+          run_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs" \
+            -f branch=main -f event=push -f status=success -f head_sha="$RELEASE_SHA" \
+            --jq '.workflow_runs[0].id // empty')
+          if [[ ! $run_id =~ ^[0-9]+$ ]]; then
+            echo "::error::No successful main build for $RELEASE_SHA."
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Using successful build $run_id for $RELEASE_SHA."
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare the VPS staging directory
+        id: prepare
+        timeout-minutes: 1
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$DEPLOY_SSH_KEY" && test -n "$DEPLOY_KNOWN_HOSTS"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/primateking-key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/primateking-hosts"
+          bash scripts/deploy-release.sh prepare
+      - name: Download application to VPS and check wheel cache
+        id: app
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ steps.build.outputs.run_id }}
+        run: bash scripts/deploy-release.sh fetch app
+      - name: Download wheel archive to VPS on a cache miss
+        if: steps.app.outputs.cache == 'miss'
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ steps.build.outputs.run_id }}
+        run: bash scripts/deploy-release.sh fetch wheels
+      - name: Verify and start the release on VPS
+        timeout-minutes: 7
+        run: bash scripts/deploy-release.sh install
+      - name: Remove uploaded files
+        if: always() && steps.prepare.outcome != 'skipped'
+        timeout-minutes: 1
+        run: bash scripts/deploy-release.sh cleanup

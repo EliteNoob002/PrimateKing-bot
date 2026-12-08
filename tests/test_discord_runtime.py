@@ -38,16 +38,31 @@ def test_ready_initializes_once(monkeypatch, caplog, discord_synced, panel_resul
     post_webhook = AsyncMock()
     monkeypatch.setattr(ready, "create_rotate_status_task", Mock(return_value=rotation))
     monkeypatch.setattr(ready, "load_bootstrap_settings", lambda: SimpleNamespace(webhook_dev="https://discord.com", webhook_pk=None))
-    monkeypatch.setattr(ready, "_notify_systemd_ready", Mock())
+    notify = Mock()
+    monkeypatch.setattr(ready, "_notify_systemd_ready", notify)
     monkeypatch.setattr(ready, "_post_discord_webhook", post_webhook)
     monkeypatch.setattr(ready, "send_commands_to_api", sync_panel)
     monkeypatch.setattr(ready, "sync_guild_names_from_discord", sync_guilds)
-    sync = AsyncMock(return_value=[object(), object()], side_effect=None if discord_synced else RuntimeError("Discord unavailable"))
+    sync_finished = False
+
+    async def sync_commands():
+        nonlocal sync_finished
+        await asyncio.sleep(0)
+        if not discord_synced:
+            raise RuntimeError("Discord unavailable")
+        sync_finished = True
+        return [object(), object()]
+
+    sync = AsyncMock(side_effect=sync_commands)
     bot = SimpleNamespace(user=SimpleNamespace(id=1), tree=SimpleNamespace(sync=sync))
     bot.event = lambda event: setattr(bot, event.__name__, event)
     ready.setup_ready_event(bot)
 
     async def simulate_ready():
+        def verify_sync_finished():
+            assert sync_finished
+
+        notify.side_effect = verify_sync_finished
         await asyncio.gather(bot.on_ready(), bot.on_ready())
 
     with caplog.at_level(logging.INFO, logger="bot.startup"):
@@ -58,6 +73,7 @@ def test_ready_initializes_once(monkeypatch, caplog, discord_synced, panel_resul
     sync_guilds.assert_called_once_with(bot)
     post_webhook.assert_awaited_once()
     rotation.start.assert_called_once()
+    assert notify.call_count == int(discord_synced and rotation_running)
     summaries = [message for message in caplog.messages if message.startswith("Итог запуска")]
     assert len(summaries) == 1
     assert summary in summaries[0]

@@ -50,11 +50,19 @@ def setup_ready_event(bot):
             rotate_status.start()
         except Exception:
             logging.exception("Ошибка при запуске ротации статуса")
+
+        try:
+            discord_result = await asyncio.wait_for(bot.tree.sync(), timeout=20)
+        except Exception:
+            discord_result = None
+            startup_log.exception("Discord REST: не удалось синхронизировать команды")
         else:
-            _notify_systemd_ready()
+            startup_log.info("Discord REST: команды зарегистрированы (%s)", len(discord_result))
+            if rotate_status.is_running():
+                _notify_systemd_ready()
+
         settings = load_bootstrap_settings()
         jobs = {
-            "команды Discord": bot.tree.sync(),
             "имена серверов": asyncio.to_thread(sync_guild_names_from_discord, bot),
             "каталог панели": asyncio.to_thread(send_commands_to_api, bot),
         }
@@ -67,7 +75,6 @@ def setup_ready_event(bot):
             if isinstance(result, BaseException):
                 logging.error("Ошибка при запуске (%s)", label, exc_info=result)
 
-        discord_result = results["команды Discord"]
         panel_result = results["каталог панели"]
         startup_log.info(
             "Итог запуска · Команд в Discord — %s · Синхронизация с панелью — %s · Ротация статуса — %s",
