@@ -24,7 +24,7 @@ from services.voice_rooms import VoiceRoomManager
 from services.voice_stats import VoiceTracker
 from ui.views import ArtAction
 from utils.bootstrap_settings import load_bootstrap_settings
-from utils.database import init_db
+from utils.database import _upgrade_bot_database, init_db
 from utils.prefix import get_prefix
 from utils.proxy import DiscordStartupError, check_proxy, describe_network_error, gateway_trace, get_proxy, startup_log
 
@@ -57,6 +57,13 @@ if __name__ == "__main__":
     startup_console.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)-8s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S"))
     startup_log.addHandler(startup_console)
     discord.utils.setup_logging(root=False)
+    startup_log.info("База данных: применяю миграции бота")
+    try:
+        _upgrade_bot_database()
+    except Exception:
+        startup_log.exception("База данных: не удалось применить миграции")
+        raise SystemExit(1) from None
+    startup_log.info("База данных: миграции бота применены")
 
 init_db()
 
