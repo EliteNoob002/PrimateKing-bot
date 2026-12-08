@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="192" viewBox="0 0 900 192" role="img" aria-labelledby="name description">
+  <title id="name">PrimateKing Bot</title>
+  <desc id="description">Discord-бот сервера «Отлов приматов»</desc>
+  <defs>
+    <clipPath id="frame">
+      <rect width="900" height="192" rx="14"/>
+    </clipPath>
+  </defs>
+  <style>
+    .name, .description {
+      font-family: system-ui, 'Segoe UI', sans-serif;
+    }
+    .name {
+      fill: #f3efe6;
+      font-size: 58px;
+      font-weight: 650;
+    }
+    .description {
+      fill: #c9c7bc;
+      font-size: 28px;
+    }
+  </style>
+  <g clip-path="url(#frame)">
+    <rect width="900" height="192" fill="#17191b"/>
+    <path d="M673 0h227v192H597z" fill="#242521"/>
+    <path d="M673 0l-76 192" fill="none" stroke="#76634a"/>
+    <path d="M703 133V58h34c29 0 29 44 0 44h-34m82 31V58m46 0-46 39 48 36"
+          fill="none" stroke="#deae70" stroke-width="7" stroke-linejoin="round"/>
+    <text class="name" x="48" y="94">PrimateKing Bot</text>
+    <text class="description" x="49" y="143">Discord-бот сервера «Отлов приматов»</text>
+  </g>
+  <rect x=".5" y=".5" width="899" height="191" rx="13.5" fill="none" stroke="#44423a"/>
+</svg>

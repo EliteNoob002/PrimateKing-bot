@@ -1,83 +1,51 @@
-# 🤖 PrimateKing-bot
+<h1 align="center">
+  <img src="docs/media/readme-header.svg" width="680" alt="PrimateKing Bot — Discord-бот сервера «Отлов приматов»">
+</h1>
 
-**Discord бот для сервера "Отлов приматов"**
+<p align="center">
+  <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-2F5C85?style=flat-square&amp;logo=python&amp;logoColor=white">
+  <img alt="discord.py 2.7.1" src="https://img.shields.io/badge/discord.py-2.7.1-4651A2?style=flat-square&amp;logo=discord&amp;logoColor=white">
+  <img alt="MySQL" src="https://img.shields.io/badge/MySQL-345C71?style=flat-square&amp;logo=mysql&amp;logoColor=white">
+  <img alt="SQLAlchemy" src="https://img.shields.io/badge/SQLAlchemy-804A48?style=flat-square&amp;logo=sqlalchemy&amp;logoColor=white">
+  <img alt="Pillow" src="https://img.shields.io/badge/Pillow-555868?style=flat-square">
+  <img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub_Actions-384865?style=flat-square&amp;logo=githubactions&amp;logoColor=white">
+</p>
 
-Многофункциональный Discord бот с интеграцией Yandex GPT, генерацией изображений, управлением базой данных пользователей и другими возможностями.
+<table align="center">
+  <tbody>
+    <tr>
+      <td width="320" valign="top">
+        <p><strong>Профиль участника</strong> <code>/profile</code></p>
+        <p>PNG-карточка с титулом, временем в войсе и списком частых собеседников.</p>
+      </td>
+      <td width="320" valign="top">
+        <p><strong>Голосовая комната</strong> <code>/room</code></p>
+        <p>Временный канал, доступ в который выдаёт владелец комнаты.</p>
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <p><strong>Текст и изображения</strong></p>
+        <p><code>/gpt</code> для ответов и <code>/gpt_art</code> для генерации изображений.</p>
+      </td>
+      <td valign="top">
+        <p><strong>Инструменты сервера</strong></p>
+        <p>Журнал удалённых сообщений, ротация статусов и уведомления в Telegram.</p>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
----
+<p align="center"><a href="docs/README.md"><strong>Техническая документация</strong></a></p>
 
-## ✨ Основные возможности
+<details>
+  <summary>Технологический стек</summary>
 
-### 🤖 Искусственный интеллект
-- **💬 Yandex GPT интеграция** — задавайте вопросы и получайте ответы от Yandex GPT
-- **🎨 Генерация изображений** — создание уникальных изображений на основе текстовых промптов через Yandex GPT Art
-- **🔄 Интерактивные UI** — кнопки для скачивания, копирования промптов и повторной генерации изображений
-
-### 📊 Управление пользователями
-- **👥 Система статистики** — отслеживание активности и подсчёт действий пользователей
-- **💾 MySQL база данных** — надёжное хранение данных через SQLAlchemy ORM
-- **📈 Детальная статистика** — информация о пользователях и их активности
-
-### 🎮 Команды
-- **⚡ Slash команды** — современные интерактивные команды Discord с автодополнением
-- **⌨️ Prefix команды** — классические команды с настраиваемым префиксом
-- **🎯 Управление через web-панель** — включение и отключение команд без рестарта бота
-
-### 🔧 Дополнительные функции
-- **📝 Логирование** — отслеживание удалённых сообщений и действий пользователей
-- **🔌 SSH интеграция** — удалённое управление сервером через SSH
-- **📱 Telegram уведомления** — отправка важных событий в Telegram канал
-- **🔄 Ротация статусов** — автоматическая смена статуса бота
-- **🌐 Прокси поддержка** — работа через прокси для всех Discord запросов
-
----
-
-## 🛠 Технологии
-
-- **Python 3.12** — версия сборки и поставки
-- **discord.py** — библиотека для работы с Discord API
-- **Yandex GPT API** — интеграция с Yandex GPT и GPT Art для генерации текста и изображений
-- **SQLAlchemy** — ORM для работы с MySQL базой данных
-- **aiohttp** — асинхронные HTTP запросы
-- **paramiko** — SSH клиент для удалённых операций
-
----
-
-## 📝 Доступные команды
-
-### Slash команды
-- `/help` — список доступных команд
-- `/gpt <запрос>` — задать вопрос Yandex GPT
-- `/gpt_art <промпт>` — сгенерировать изображение по текстовому описанию
-- `/avatar [участник]` — получить аватар участника сервера
-- `/count [участник]` — узнать статистику участника
-- `/send_blin [участник] [текст]` — отправить "блин с говном"
-- `/sas` — развлекательная команда
-- `/poslat [участник]` — отправить участника
-- `/restartbot` — перезапустить бота (только для администраторов)
-
-В меню участника доступны действия «Показать аватар» и «Статистика примата». Они используют те же переключатели панели, что `/avatar` и `/count`.
-
-### Prefix команды
-- `$teste` — тестовая команда с SSH
-- `$testl` — тестовая команда
-- `$testo` — тестовая команда
-- `$say` — отправить сообщение (только для владельца)
-
----
-
-## 🏗 Архитектура
-
-Бот построен на модульной архитектуре:
-
-- **commands, events, services, utils, models** — разделение по зонам ответственности
-- **ConfigCache** — быстрый доступ к настройкам из общей с панелью MySQL
-- **Web-панель** — редактирование prefix, команд, статусов и других runtime-настроек
-
----
-
-<div align="center">
-
-**Сделано с ❤️ для сервера "Отлов приматов"**
-
-</div>
+<ul>
+  <li><strong>Бот и сеть</strong> · Python 3.12, discord.py, Discord Gateway, asyncio, aiohttp, Requests, python-dotenv.</li>
+  <li><strong>Хранение данных</strong> · MySQL, PyMySQL, SQLAlchemy, Alembic. Настройки общие с панелью PrimateKing Web.</li>
+  <li><strong>Карточки</strong> · Pillow, PNG, шрифт Golos Text.</li>
+  <li><strong>Интеграции</strong> · YandexGPT, YandexART, Telegram Bot API, SSH через Paramiko.</li>
+  <li><strong>Проверки и сборка</strong> · pytest, Ruff, GitHub Actions. Запуск на Linux через systemd.</li>
+</ul>
+</details>
