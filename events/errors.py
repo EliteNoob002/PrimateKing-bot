@@ -41,10 +41,15 @@ def setup_error_handlers(bot):
     async def on_slash_error(interaction: discord.Interaction, error):
         """Обработка ошибок slash команд"""
         if isinstance(error, app_commands.CheckFailure):
+            message = (
+                "Эта команда доступна администраторам сервера."
+                if isinstance(error, app_commands.MissingPermissions)
+                else "🚫 Эта команда временно отключена"
+            )
             try:
-                await interaction.response.send_message("🚫 Эта команда временно отключена", ephemeral=True)
+                await interaction.response.send_message(message, ephemeral=True)
             except discord.InteractionResponded:
-                await interaction.followup.send("🚫 Эта команда временно отключена", ephemeral=True)
+                await interaction.followup.send(message, ephemeral=True)
             return
 
         original = getattr(error, "original", None)

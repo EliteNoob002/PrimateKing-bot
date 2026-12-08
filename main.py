@@ -12,12 +12,16 @@ import discord
 from discord.ext import commands
 
 from commands.prefix_commands import setup_prefix_commands
+from commands.profile import setup_profile_commands
+from commands.room import setup_room_commands
 from commands.slash_commands import setup_slash_commands
 from events.errors import setup_error_handlers
 from events.message import setup_message_events
 from events.ready import setup_ready_event
 from services.config_cache import ConfigCache, set_global_config_cache
 from services.guild_sync import setup_guild_sync_events
+from services.voice_rooms import VoiceRoomManager
+from services.voice_stats import VoiceTracker
 from ui.views import ArtAction
 from utils.bootstrap_settings import load_bootstrap_settings
 from utils.database import init_db
@@ -86,7 +90,13 @@ except Exception:
 bot.config_cache = config_cache
 set_global_config_cache(config_cache)
 
+bot.voice_tracker = VoiceTracker(bot)
+bot.voice_tracker.register()
+bot.voice_room_manager = VoiceRoomManager(bot)
+bot.voice_room_manager.register()
 setup_slash_commands(bot)
+setup_profile_commands(bot)
+setup_room_commands(bot)
 setup_prefix_commands(bot)
 setup_ready_event(bot)
 setup_guild_sync_events(bot)
@@ -111,7 +121,10 @@ async def _run_bot() -> None:
             raise DiscordStartupError(f"Discord REST: {describe_network_error(error)}") from None
 
         startup_log.info("Discord REST: авторизация прошла. Подключаюсь к Gateway")
-        await bot.connect(reconnect=True)
+        try:
+            await bot.connect(reconnect=True)
+        finally:
+            await bot.voice_tracker.disconnect()
 
 
 if __name__ == "__main__":

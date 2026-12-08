@@ -105,7 +105,7 @@ def parse_commands_and_functions(bot) -> list[dict]:
         if isinstance(command, discord.app_commands.Command):
             commands_list.append(
                 {
-                    "name": command.name,
+                    "name": command.qualified_name,
                     "type": "slash",
                     "enabled": True,
                     "description": command.description or "",
@@ -215,9 +215,26 @@ def parse_commands_and_functions(bot) -> list[dict]:
     return commands_list
 
 
+def _rename_profile_settings(session) -> None:
+    rows = (
+        session.query(CommandSetting)
+        .filter(CommandSetting.command_type == "slash", CommandSetting.command_name.in_(("count", "profile")))
+        .order_by(CommandSetting.id.desc())
+        .all()
+    )
+    existing_scopes = {row.guild_id for row in rows if row.command_name == "profile"}
+    for row in rows:
+        if row.command_name == "count" and row.guild_id not in existing_scopes:
+            row.command_name = "profile"
+            existing_scopes.add(row.guild_id)
+    session.flush()
+
+
 def upsert_settings_to_mysql(commands_list: list[dict], guild_id: int | None = None) -> None:
     """Upsert command/function settings в MySQL без перезаписи enabled=false."""
     with get_session() as session:
+        if any(cmd["type"] == "slash" and cmd["name"] == "profile" for cmd in commands_list):
+            _rename_profile_settings(session)
         for cmd in commands_list:
             cmd_type = cmd["type"]
             if cmd_type in ("slash", "prefix"):

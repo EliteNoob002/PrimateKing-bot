@@ -1,6 +1,5 @@
 """Slash команды бота"""
 
-import asyncio
 import logging
 import random
 from typing import Optional
@@ -19,32 +18,6 @@ from utils.database import get_session
 from utils.decorators import slash_command_check
 
 settings = load_bootstrap_settings()
-
-
-def _read_count(user_id: int) -> int:
-    with get_session() as session:
-        return session.query(User.count).filter_by(id=user_id).scalar() or 0
-
-
-async def _show_count(interaction: discord.Interaction, member: discord.Member) -> None:
-    await interaction.response.defer()
-    if member.id == settings.bot_id:
-        result = "Его невозможно послать"
-    else:
-        count = await asyncio.to_thread(_read_count, member.id)
-        result = f"### {count:,}\nПослали".replace(",", "\u00a0")
-    name = discord.utils.escape_markdown(member.display_name)
-    view = discord.ui.LayoutView().add_item(
-        discord.ui.Container(
-            discord.ui.Section(
-                discord.ui.TextDisplay(f"**Статистика примата**\n{name}"),
-                discord.ui.TextDisplay(result),
-                accessory=discord.ui.Thumbnail(member.display_avatar.url),
-            ),
-            accent_colour=discord.Colour.gold(),
-        )
-    )
-    await interaction.edit_original_response(view=view, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def _show_avatar(interaction: discord.Interaction, member: discord.Member) -> None:
@@ -110,13 +83,6 @@ def setup_slash_commands(bot):
         logging.info(f"{author.mention} {author.name} использовал команду sas")
         await interaction.response.send_message(f"{author.mention} соси")
 
-    @bot.tree.command(name="count", description="Посмотреть статистику примата")
-    @app_commands.guild_only()
-    @slash_command_check()
-    @app_commands.describe(target="Чью статистику показать. По умолчанию — вашу")
-    async def count(interaction: discord.Interaction, target: discord.Member | None = None):
-        await _show_count(interaction, target or interaction.user)
-
     @bot.tree.command(name="avatar", description="Показать аватар участника сервера")
     @app_commands.guild_only()
     @slash_command_check()
@@ -129,12 +95,6 @@ def setup_slash_commands(bot):
     @slash_command_check("avatar")
     async def avatar_menu(interaction: discord.Interaction, target: discord.Member):
         await _show_avatar(interaction, target)
-
-    @bot.tree.context_menu(name="Статистика примата")
-    @app_commands.guild_only()
-    @slash_command_check("count")
-    async def count_menu(interaction: discord.Interaction, target: discord.Member):
-        await _show_count(interaction, target)
 
     @bot.tree.command(name="poslat", description="Можно послать кого то нахуй")
     @slash_command_check()
@@ -228,9 +188,12 @@ def setup_slash_commands(bot):
         for command in bot.tree.walk_commands():
             if not isinstance(command, discord.app_commands.Command):
                 continue
-            if cache.is_command_enabled(guild_id, "slash", command.name):
+            root = command.root_parent or command
+            if root.default_permissions and not interaction.permissions.is_superset(root.default_permissions):
+                continue
+            if cache.is_command_enabled(guild_id, "slash", command.qualified_name):
                 desc = command.description or ""
-                command_list.append(f"/{command.name} - {desc}")
+                command_list.append(f"/{command.qualified_name} - {desc}")
 
         embed = discord.Embed(
             title="📜 Доступные команды",
