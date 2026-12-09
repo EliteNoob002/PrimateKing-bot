@@ -1,9 +1,11 @@
 import asyncio
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
+from discord.components import _component_factory
 from discord.ext import commands
 from discord.ui.view import ViewStore
 from sqlalchemy import create_engine
@@ -139,6 +141,109 @@ def test_voice_details_buttons_and_discord_message_update(monkeypatch):
             assert not view.next.disabled
             await view.previous.callback(interaction)
             assert "Страница 1 из 2" in interaction.edit_original_response.await_args.kwargs["content"]
+        finally:
+            view.stop()
+
+    asyncio.run(simulate())
+
+
+@pytest.mark.parametrize(("label", "expected"), [("Подробнее", "войс за 30 дней"), ("Титулы", "Титулы · Member")])
+def test_profile_buttons_dispatch_after_restart(monkeypatch, label, expected):
+    guild = SimpleNamespace(id=1, get_member=Mock(return_value=None), fetch_member=AsyncMock())
+    member = SimpleNamespace(id=20, display_name="Member", joined_at=None, guild=guild)
+    guild.fetch_member.return_value = member
+    monkeypatch.setattr(profile_commands, "read_profile", Mock(return_value=(0, None)))
+    monkeypatch.setattr(profile_commands, "read_voice_stats", Mock(return_value=VoiceStats(0, [])))
+    monkeypatch.setattr(profile_commands, "read_titles", Mock(return_value=([], None)))
+    monkeypatch.setattr(profile_commands, "_read_avatar", AsyncMock(return_value=None))
+    monkeypatch.setattr(profile_commands, "render_profile_card", Mock(return_value=BytesIO(b"image")))
+    interaction = SimpleNamespace(
+        guild=guild,
+        user=SimpleNamespace(id=21),
+        client=SimpleNamespace(voice_tracker=SimpleNamespace(checkpoint=AsyncMock())),
+        response=SimpleNamespace(defer=AsyncMock()),
+        edit_original_response=AsyncMock(),
+    )
+
+    async def simulate():
+        await profile_commands._show_profile(interaction, member)
+        card = interaction.edit_original_response.await_args.kwargs
+        assert card["view"].timeout is None
+        interaction.message = SimpleNamespace(
+            id=100,
+            flags=discord.MessageFlags(),
+            components=[_component_factory(row) for row in card["view"].to_components()],
+        )
+        card["attachments"][0].close()
+        interaction.edit_original_response.reset_mock()
+        interaction.response.defer.reset_mock()
+
+        fresh_bot = commands.Bot(command_prefix="!", intents=discord.Intents.default())
+        profile_commands.setup_profile_commands(fresh_bot)
+        store = fresh_bot._connection._view_store
+        tasks = []
+        monkeypatch.setattr(store, "add_task", tasks.append)
+        component = next(button for row in interaction.message.components for button in row.children if button.label == label)
+        interaction.data = {"component_type": component.type.value, "custom_id": component.custom_id}
+        store.dispatch_view(component.type.value, component.custom_id, interaction)
+        assert len(tasks) == 1
+        await tasks[0]
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        guild.fetch_member.assert_awaited_once_with(member.id)
+        assert expected in interaction.edit_original_response.await_args.kwargs["content"]
+
+    asyncio.run(simulate())
+
+
+def test_title_set_selects_existing_title_and_rechecks_admin_permission(db, monkeypatch):
+    bot = commands.Bot(command_prefix="!", intents=discord.Intents.default())
+    profile_commands.setup_profile_commands(bot)
+    command = bot.tree.get_command("title").get_command("set")
+    guild = SimpleNamespace(id=1)
+    member = SimpleNamespace(id=20, display_name="Member", guild=guild)
+    first = grant_title(guild.id, member.id, 10, "First", "")
+    grant_title(guild.id, member.id, 10, "Second", "")
+    command_interaction = SimpleNamespace(
+        guild=guild,
+        client=bot,
+        user=SimpleNamespace(id=10),
+        permissions=discord.Permissions(administrator=True),
+        response=SimpleNamespace(defer=AsyncMock()),
+        edit_original_response=AsyncMock(),
+    )
+
+    async def simulate():
+        assert await command._check_can_run(command_interaction)
+        await command.callback(command_interaction, member)
+        command_interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        view = command_interaction.edit_original_response.await_args.kwargs["view"]
+        assert view.choose in view.children
+        assert {option.label for option in view.choose.options} == {"First", "Second"}
+
+        store = ViewStore(Mock())
+        store.add_view(view, message_id=100)
+        tasks = []
+        monkeypatch.setattr(store, "add_task", tasks.append)
+        interaction = SimpleNamespace(
+            message=SimpleNamespace(id=100),
+            user=command_interaction.user,
+            permissions=discord.Permissions.none(),
+            response=SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()),
+            edit_original_response=AsyncMock(),
+            data={"values": [str(first)]},
+        )
+        try:
+            store.dispatch_view(view.choose.type.value, view.choose.custom_id, interaction)
+            await tasks[-1]
+            interaction.response.send_message.assert_awaited_once()
+            interaction.response.defer.assert_not_awaited()
+            assert read_profile(guild.id, member.id)[1] == "Second"
+
+            interaction.permissions = discord.Permissions(administrator=True)
+            store.dispatch_view(view.choose.type.value, view.choose.custom_id, interaction)
+            await tasks[-1]
+            assert read_profile(guild.id, member.id)[1] == "First"
+            assert "на карточке" in interaction.edit_original_response.await_args.kwargs["content"]
         finally:
             view.stop()
 

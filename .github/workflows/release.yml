@@ -48,35 +48,40 @@ jobs:
           python -m ruff check .
           python -m pytest -q
       - name: Apply database migrations from the release
+        working-directory: ${{ runner.temp }}/primateking-release/src
         env:
           DATABASE_URL: mysql+pymysql://primateking:ci-password@127.0.0.1:${{ job.services.mariadb.ports['3306'] }}/primateking_ci
-          DISCORD_TOKEN: ci
-          DISCORD_OWNER_ID: "1"
-          BOT_ID: "2"
         run: |
-          export PYTHONPATH="$RUNNER_TEMP/primateking-release/src"
-          cd "$RUNNER_TEMP"
           python - <<'PY'
-          from pathlib import Path
+          import os
+
+          from sqlalchemy import create_engine
+
+          from models import GuildSetting, GuildSettingValue, SettingDefinition
+
+          # Simulate the shared settings tables already created by the web panel.
+          engine = create_engine(os.environ["DATABASE_URL"])
+          for model in (GuildSetting, GuildSettingValue, SettingDefinition):
+              model.__table__.create(engine)
+          PY
+          python -m alembic upgrade head
+          python -m alembic upgrade head
+          python - <<'PY'
+          import os
 
           from alembic.config import Config
           from alembic.migration import MigrationContext
           from alembic.script import ScriptDirectory
-          from sqlalchemy import inspect
+          from sqlalchemy import create_engine, inspect
 
-          from models.guild_setting import GuildSetting
-          from utils.database import _upgrade_bot_database, get_engine
+          from models import User
 
-          # Simulate the shared guild table already created by the web panel.
-          GuildSetting.__table__.create(get_engine())
-          _upgrade_bot_database()
-          _upgrade_bot_database()
-          scripts = ScriptDirectory.from_config(Config(str(Path("primateking-release/src/alembic.ini").resolve())))
-          with get_engine().connect() as connection:
+          scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+          with create_engine(os.environ["DATABASE_URL"]).connect() as connection:
               context = MigrationContext.configure(connection, opts={"version_table": "alembic_version_bot"})
               assert set(context.get_current_heads()) == set(scripts.get_heads())
               tables = set(inspect(connection).get_table_names())
-              assert {"bot_profile_titles", "bot_voice_sessions", "bot_voice_rooms", "bot_voice_room_events"} <= tables
+              assert set(User.metadata.tables) <= tables
           PY
       - uses: actions/upload-artifact@v7
         with:

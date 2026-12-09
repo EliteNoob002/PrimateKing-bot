@@ -189,6 +189,17 @@ if [[ $previous == "$release_dir" ]] && systemctl is-active --quiet "$service"; 
     prune_releases_and_cache
     exit 0
 fi
+database_url_file=/etc/primateking-deploy/database-url
+database_url=
+if [[ ! -r $database_url_file ]]; then
+    log "Cannot read the migration database URL from $database_url_file."
+    exit 1
+fi
+IFS= read -r database_url < "$database_url_file" || true
+if [[ -z $database_url ]]; then
+    log "No migration database URL configured in $database_url_file."
+    exit 1
+fi
 
 if [[ ! -d $wheels ]]; then
     log "Verifying and caching wheel set $digest."
@@ -215,7 +226,19 @@ if [[ ! -f $release_dir/.installed || $(<"$release_dir/.installed") != "$expecte
     printf '%s %s\n' "$expected" "$digest" > "$release_dir/.installed"
 fi
 
-log "Activating $revision. Waiting for migrations and Discord command sync."
+# Reuse the verified files if a migration needs to be retried.
+remove_failed=no
+log "Applying database migrations for $revision."
+if ! (
+    cd -- "$release_dir/src" && export DATABASE_URL="$database_url" &&
+        timeout --foreground --kill-after=5s 60s "$release_dir/.venv/bin/python" -B -m alembic upgrade head
+); then
+    log 'Migration failed before activating the release.'
+    exit 1
+fi
+unset database_url
+
+log "Activating $revision. Waiting for Discord command sync."
 rm -f -- "$release_dir/.rollback"
 pending_restart=yes
 activate "$release_dir"

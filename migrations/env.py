@@ -1,10 +1,10 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import create_engine, pool
 
 import models  # noqa: F401
-from utils.bootstrap_settings import load_bootstrap_settings
 from utils.database import Base
 
 # Отдельно от web-панели: одна MySQL, разные цепочки миграций
@@ -27,7 +27,7 @@ def _configure_context(**kwargs):
 
 
 def run_migrations_offline() -> None:
-    url = load_bootstrap_settings().database_url
+    url = os.environ["DATABASE_URL"]
     _configure_context(
         url=url,
         literal_binds=True,
@@ -41,7 +41,7 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     # DATABASE_URL из .env напрямую — ConfigParser Alembic ломается на % в пароле
     connectable = create_engine(
-        load_bootstrap_settings().database_url,
+        os.environ["DATABASE_URL"],
         poolclass=pool.NullPool,
     )
 

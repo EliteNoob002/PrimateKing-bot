@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from models.profile import ProfileTitle, ProfileTitleSelection
 from models.user import User
@@ -76,6 +77,11 @@ def select_title(guild_id: int, user_id: int, title_id: int) -> bool:
         title = session.scalar(_active_titles(guild_id, user_id).where(ProfileTitle.id == title_id).with_for_update())
         if not title:
             return False
+        if session.get_bind().dialect.name in {"mysql", "mariadb"}:
+            # Выбор администратора и участника может одновременно создать одну и ту же запись.
+            statement = mysql_insert(ProfileTitleSelection).values(guild_id=guild_id, user_id=user_id, title_id=title_id)
+            session.execute(statement.on_duplicate_key_update(title_id=title_id))
+            return True
         selection = session.get(ProfileTitleSelection, (guild_id, user_id), with_for_update=True)
         if selection:
             selection.title_id = title_id

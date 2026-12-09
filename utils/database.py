@@ -1,10 +1,7 @@
 """Подключение к базе данных через SQLAlchemy"""
 
 from contextlib import contextmanager
-from pathlib import Path
 
-from alembic import command
-from alembic.config import Config
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -61,13 +58,6 @@ def get_session():
 def get_session_sync():
     """Возвращает сессию для синхронной работы (устаревший метод, использовать get_session)"""
     return get_session_factory()()
-
-
-def _upgrade_bot_database() -> None:
-    """Применяет миграции бота с конфигурацией из текущего релиза."""
-    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    config.attributes["configure_logging"] = False
-    command.upgrade(config, "head")
 
 
 def init_db():

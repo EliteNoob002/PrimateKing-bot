@@ -56,7 +56,7 @@ case "${1:?Deployment stage required}" in
     install)
         [[ $RELEASE_SHA =~ ^[0-9a-f]{40}$ ]]
         # The VPS timeout leaves time for the installer's rollback trap to finish.
-        remote 370s "timeout --kill-after=110s 240s bash -s -- install $stage $RELEASE_SHA"
+        remote 430s "timeout --kill-after=110s 310s bash -s -- install $stage $RELEASE_SHA"
         ;;
     cleanup)
         remote 40s "bash -s -- cleanup $stage"

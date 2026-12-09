@@ -16,7 +16,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 19
     environment: production
     concurrency:
       group: primateking-production
@@ -76,8 +76,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN_ID: ${{ steps.build.outputs.run_id }}
         run: bash scripts/deploy-release.sh fetch wheels
-      - name: Verify and start the release on VPS
-        timeout-minutes: 7
+      - name: Verify, migrate the database and start the release on VPS
+        timeout-minutes: 8
         run: bash scripts/deploy-release.sh install
       - name: Remove uploaded files
         if: always() && steps.prepare.outcome != 'skipped'
