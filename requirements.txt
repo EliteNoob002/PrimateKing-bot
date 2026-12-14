@@ -20,7 +20,7 @@ cryptography>=42.0.5
 # Работа с БД (SQLAlchemy)
 SQLAlchemy==2.1.10
 pymysql==1.2.4
-alembic==1.14.0
+alembic==1.20.1
 
 # Прочее
 loguru==0.7.2
