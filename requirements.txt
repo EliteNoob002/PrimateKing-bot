@@ -14,7 +14,7 @@ bestconfig==1.2.0
 python-dotenv==1.2.4
 
 # SSH
-paramiko==3.5.0
+paramiko==5.1.0
 cryptography>=42.0.5
 
 # Работа с БД (SQLAlchemy)
